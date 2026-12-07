@@ -220,7 +220,7 @@ public class HerbPanel extends PluginPanel
 		listPanel.removeAll();
 		if (entries.isEmpty())
 		{
-			showEmpty("No herbs or seeds found. Open your looting bag once so it can be included.");
+			showEmpty("No herbs or seeds found. Open your looting bag and seed box once so they can be included.");
 		}
 		else
 		{

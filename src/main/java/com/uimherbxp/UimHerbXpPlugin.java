@@ -47,6 +47,8 @@ public class UimHerbXpPlugin extends Plugin
 	private static final int CLEAN = 1;
 	private static final int SEED = 2;
 	private static final int LOOTING_BAG_ID = net.runelite.api.gameval.InventoryID.LOOTING_BAG;
+	/** The seed box's contents reach the client once it has been opened or checked. */
+	private static final int SEED_BOX_ID = net.runelite.api.gameval.InventoryID.SEED_BOX;
 
 	@Inject
 	private Client client;
@@ -109,7 +111,7 @@ public class UimHerbXpPlugin extends Plugin
 	public void onItemContainerChanged(ItemContainerChanged event)
 	{
 		int id = event.getContainerId();
-		if (config.autoRefresh() && (id == InventoryID.INVENTORY.getId() || id == LOOTING_BAG_ID))
+		if (config.autoRefresh() && (id == InventoryID.INVENTORY.getId() || id == LOOTING_BAG_ID || id == SEED_BOX_ID))
 		{
 			scan();
 		}
@@ -156,6 +158,15 @@ public class UimHerbXpPlugin extends Plugin
 		if (inventory != null)
 		{
 			for (Item item : inventory.getItems())
+			{
+				count(item.getId(), item.getQuantity(), counts);
+			}
+		}
+
+		ItemContainer seedBox = client.getItemContainer(SEED_BOX_ID);
+		if (seedBox != null)
+		{
+			for (Item item : seedBox.getItems())
 			{
 				count(item.getId(), item.getQuantity(), counts);
 			}

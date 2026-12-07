@@ -49,7 +49,7 @@ public interface UimHerbXpConfig extends Config
 	@ConfigItem(
 		keyName = "autoRefresh",
 		name = "Auto refresh",
-		description = "Update the panel whenever your inventory or looting bag changes",
+		description = "Update the panel whenever your inventory, looting bag or seed box changes",
 		position = 4
 	)
 	default boolean autoRefresh()
