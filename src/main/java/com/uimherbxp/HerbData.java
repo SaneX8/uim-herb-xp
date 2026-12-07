@@ -11,7 +11,7 @@ import java.util.Map;
 /**
  * Every herb the plugin knows about: its grimy, clean and seed item ids, the
  * XP for cleaning it and the potions it can be made into. The first potion is
- * the default; "Clean only" is always offered last.
+ * the default; "Clean only" and "Don't count" are always offered last.
  */
 public enum HerbData
 {
@@ -86,6 +86,7 @@ public enum HerbData
 		List<Potion> list = new ArrayList<>(potions.length + 1);
 		Collections.addAll(list, potions);
 		list.add(new Potion(Potion.CLEAN_ONLY, cleanId, 0));
+		list.add(new Potion(Potion.IGNORE, cleanId, 0));
 		this.potions = Collections.unmodifiableList(list);
 	}
 

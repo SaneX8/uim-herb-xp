@@ -193,6 +193,10 @@ public class HerbPanel extends PluginPanel
 		double seedHerbs = 0;
 		for (Entry e : entries)
 		{
+			if (e.potion.ignored())
+			{
+				continue;
+			}
 			total += e.xp;
 			herbs += e.herbs();
 			seeds += e.seeds;
@@ -312,17 +316,23 @@ public class HerbPanel extends PluginPanel
 		text.add(name);
 		text.add(counts);
 
-		JLabel xp = new JLabel("+" + formatXp(e.xp));
+		boolean ignored = e.potion.ignored();
+		JLabel xp = new JLabel(ignored ? "not counted" : "+" + formatXp(e.xp));
 		xp.setFont(FontManager.getRunescapeSmallFont());
-		xp.setForeground(XP_GREEN);
+		xp.setForeground(ignored ? MUTED : XP_GREEN);
 		xp.setHorizontalAlignment(SwingConstants.RIGHT);
-
-		JLabel potionIcon = iconLabel(e.potion.itemId, 0);
 
 		JPanel right = new JPanel(new BorderLayout(4, 0));
 		right.setOpaque(false);
 		right.add(xp, BorderLayout.CENTER);
-		right.add(potionIcon, BorderLayout.EAST);
+		if (!ignored)
+		{
+			right.add(iconLabel(e.potion.itemId, 0), BorderLayout.EAST);
+		}
+		else
+		{
+			name.setForeground(MUTED);
+		}
 
 		JPanel top = new JPanel(new BorderLayout(8, 0));
 		top.setOpaque(false);
@@ -372,7 +382,11 @@ public class HerbPanel extends PluginPanel
 			}
 			tip.append("<br>");
 		}
-		if (e.potion.xp > 0)
+		if (ignored)
+		{
+			tip.append("Left out of the total");
+		}
+		else if (e.potion.xp > 0)
 		{
 			tip.append(formatXp(e.potion.xp)).append(" xp per ").append(e.potion.name);
 		}
@@ -380,7 +394,7 @@ public class HerbPanel extends PluginPanel
 		{
 			tip.append("Cleaning only, no potion XP");
 		}
-		if (includeCleaning && (e.grimy > 0 || e.seedHerbs > 0))
+		if (!ignored && includeCleaning && (e.grimy > 0 || e.seedHerbs > 0))
 		{
 			tip.append("<br>+").append(formatXp(e.herb.cleanXp)).append(" xp per herb cleaned");
 		}

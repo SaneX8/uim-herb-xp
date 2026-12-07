@@ -208,14 +208,20 @@ public class UimHerbXpPlugin extends Plugin
 
 			// Grown herbs come out grimy
 			double seedHerbs = includeSeeds ? seeds * herbsPerSeed : 0;
-			double xp = (grimy + clean + seedHerbs) * potion.xp;
-			if (includeCleaning)
+			double xp = 0;
+			if (!potion.ignored())
 			{
-				xp += (grimy + seedHerbs) * herb.cleanXp;
+				xp = (grimy + clean + seedHerbs) * potion.xp;
+				if (includeCleaning)
+				{
+					xp += (grimy + seedHerbs) * herb.cleanXp;
+				}
 			}
 			entries.add(new HerbPanel.Entry(herb, grimy, clean, seeds, seedHerbs, potion, xp));
 		}
-		entries.sort(Comparator.comparingDouble((HerbPanel.Entry e) -> e.xp).reversed()
+		// Herbs left out of the total go last
+		entries.sort(Comparator.comparing((HerbPanel.Entry e) -> e.potion.ignored())
+			.thenComparing(Comparator.comparingDouble((HerbPanel.Entry e) -> e.xp).reversed())
 			.thenComparing(e -> e.herb));
 
 		int currentXp = client.getGameState() == GameState.LOGGED_IN
