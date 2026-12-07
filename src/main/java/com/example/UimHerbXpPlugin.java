@@ -1,158 +1,214 @@
 package com.example;
 
-import com.google.inject.Inject;
+import com.google.inject.Provides;
 import net.runelite.api.Client;
+import net.runelite.api.GameState;
 import net.runelite.api.InventoryID;
 import net.runelite.api.Item;
 import net.runelite.api.ItemContainer;
-import net.runelite.api.widgets.ComponentID;
+import net.runelite.api.Skill;
+import net.runelite.api.events.GameStateChanged;
+import net.runelite.api.events.ItemContainerChanged;
+import net.runelite.api.events.StatChanged;
+import net.runelite.api.widgets.InterfaceID;
 import net.runelite.api.widgets.Widget;
 import net.runelite.client.callback.ClientThread;
+import net.runelite.client.config.ConfigManager;
+import net.runelite.client.eventbus.Subscribe;
+import net.runelite.client.events.ConfigChanged;
 import net.runelite.client.game.ItemManager;
 import net.runelite.client.plugins.Plugin;
 import net.runelite.client.plugins.PluginDescriptor;
 import net.runelite.client.ui.ClientToolbar;
 import net.runelite.client.ui.NavigationButton;
-import net.runelite.api.widgets.ComponentID;
-import javax.imageio.ImageIO;
-import javax.swing.ImageIcon;
+import net.runelite.client.util.ImageUtil;
+
+import javax.inject.Inject;
+import javax.swing.SwingUtilities;
 import java.awt.image.BufferedImage;
-import java.util.HashMap;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.EnumMap;
+import java.util.List;
 import java.util.Map;
-import net.runelite.api.widgets.InterfaceID;
 
-
-
-@PluginDescriptor(name = "UIM Herb XP")
+@PluginDescriptor(
+	name = "UIM Herb XP",
+	description = "Shows the Herblore XP in the herbs in your inventory and looting bag",
+	tags = {"uim", "herblore", "xp", "herbs", "looting bag"}
+)
 public class UimHerbXpPlugin extends Plugin
 {
+	/** Child of the looting bag interface that holds its items; used when the container is not loaded yet. */
+	private static final int LOOTING_BAG_ITEMS_CHILD = 5;
+	private static final int LOOTING_BAG_ID = net.runelite.api.gameval.InventoryID.LOOTING_BAG;
 
+	@Inject
+	private Client client;
 
-@Inject
-private Client client;
+	@Inject
+	private ClientThread clientThread;
 
-@Inject
-private ClientThread clientThread;
+	@Inject
+	private ClientToolbar clientToolbar;
 
-@Inject
-private ClientToolbar clientToolbar;
+	@Inject
+	private ItemManager itemManager;
 
-@Inject
-private ItemManager itemManager;
+	@Inject
+	private UimHerbXpConfig config;
 
-private HerbPanel panel;
-private NavigationButton navButton;
+	private HerbPanel panel;
+	private NavigationButton navButton;
 
-@Override
-protected void startUp() throws Exception
-{
+	@Provides
+	UimHerbXpConfig provideConfig(ConfigManager configManager)
+	{
+		return configManager.getConfig(UimHerbXpConfig.class);
+	}
 
-    panel = new HerbPanel();
+	@Override
+	protected void startUp()
+	{
+		panel = new HerbPanel(itemManager);
+		panel.getRefreshButton().addActionListener(e -> clientThread.invoke(this::scan));
 
-    panel.getScanButton().addActionListener(e ->
-            clientThread.invoke(this::scan)
-    );
+		BufferedImage icon = ImageUtil.loadImageResource(getClass(), "/com/example/icon.png");
+		navButton = NavigationButton.builder()
+			.tooltip("UIM Herb XP")
+			.icon(icon)
+			.priority(7)
+			.panel(panel)
+			.build();
+		clientToolbar.addNavigation(navButton);
 
-    BufferedImage icon = ImageIO.read(
-        getClass().getResourceAsStream("/com/example/icon.png") //pic 
-);
+		clientThread.invokeLater(this::scan);
+	}
 
-    navButton = NavigationButton.builder()
-            .tooltip("UIM Herb XP")
-            .icon(icon)
-            .panel(panel)
-            .build();
+	@Override
+	protected void shutDown()
+	{
+		clientToolbar.removeNavigation(navButton);
+		panel = null;
+		navButton = null;
+	}
 
-    clientToolbar.addNavigation(navButton);
+	@Subscribe
+	public void onItemContainerChanged(ItemContainerChanged event)
+	{
+		int id = event.getContainerId();
+		if (config.autoRefresh() && (id == InventoryID.INVENTORY.getId() || id == LOOTING_BAG_ID))
+		{
+			scan();
+		}
+	}
 
-}
+	@Subscribe
+	public void onStatChanged(StatChanged event)
+	{
+		if (config.autoRefresh() && event.getSkill() == Skill.HERBLORE)
+		{
+			scan();
+		}
+	}
 
+	@Subscribe
+	public void onGameStateChanged(GameStateChanged event)
+	{
+		if (event.getGameState() == GameState.LOGGED_IN || event.getGameState() == GameState.LOGIN_SCREEN)
+		{
+			scan();
+		}
+	}
 
+	@Subscribe
+	public void onConfigChanged(ConfigChanged event)
+	{
+		if ("uimherbxp".equals(event.getGroup()))
+		{
+			clientThread.invoke(this::scan);
+		}
+	}
 
-private void scan()
-{
+	/** Counts herbs on the client thread, then hands the result to the panel on the Swing thread. */
+	private void scan()
+	{
+		if (panel == null)
+		{
+			return;
+		}
 
-    Map<String,Integer> counts = new HashMap<>();
-    Map<String,HerbData.HerbInfo> herbInfo = new HashMap<>();
+		Map<HerbData, int[]> counts = new EnumMap<>(HerbData.class);
 
-    ItemContainer inv = client.getItemContainer(InventoryID.INVENTORY);
+		ItemContainer inventory = client.getItemContainer(InventoryID.INVENTORY);
+		if (inventory != null)
+		{
+			for (Item item : inventory.getItems())
+			{
+				count(item.getId(), item.getQuantity(), counts);
+			}
+		}
 
-    if(inv != null)
-    {
-        for(Item item : inv.getItems())
-        {
-            process(item.getId(), item.getQuantity(), counts, herbInfo);
-        }
-    }
+		ItemContainer bag = client.getItemContainer(LOOTING_BAG_ID);
+		if (bag != null)
+		{
+			for (Item item : bag.getItems())
+			{
+				count(item.getId(), item.getQuantity(), counts);
+			}
+		}
+		else
+		{
+			Widget bagWidget = client.getWidget(InterfaceID.LOOTING_BAG, LOOTING_BAG_ITEMS_CHILD);
+			if (bagWidget != null && bagWidget.getDynamicChildren() != null)
+			{
+				for (Widget item : bagWidget.getDynamicChildren())
+				{
+					count(item.getItemId(), item.getItemQuantity(), counts);
+				}
+			}
+		}
 
-    Widget bag = client.getWidget(InterfaceID.LOOTING_BAG, 5);
+		boolean includeCleaning = config.includeCleaningXp();
+		List<HerbPanel.Entry> entries = new ArrayList<>();
+		for (Map.Entry<HerbData, int[]> e : counts.entrySet())
+		{
+			HerbData herb = e.getKey();
+			int grimy = e.getValue()[0];
+			int clean = e.getValue()[1];
+			double xp = (grimy + clean) * herb.potionXp;
+			if (includeCleaning)
+			{
+				xp += grimy * herb.cleanXp;
+			}
+			entries.add(new HerbPanel.Entry(herb, grimy, clean, xp));
+		}
+		entries.sort(Comparator.comparingDouble((HerbPanel.Entry e) -> e.xp).reversed());
 
-    if(bag != null)
-    {
-        for(Widget item : bag.getDynamicChildren())
-        {
-            process(item.getItemId(), item.getItemQuantity(), counts, herbInfo);
-        }
-    }
+		int currentXp = client.getGameState() == GameState.LOGGED_IN
+			? client.getSkillExperience(Skill.HERBLORE)
+			: -1;
 
-    panel.clear();
+		HerbPanel target = panel;
+		SwingUtilities.invokeLater(() -> target.update(entries, currentXp, includeCleaning));
+	}
 
-    double total = 0;
+	private void count(int itemId, int quantity, Map<HerbData, int[]> counts)
+	{
+		if (itemId <= 0 || quantity <= 0)
+		{
+			return;
+		}
 
-    for(String herb : counts.keySet())
-    {
+		// Treat noted herbs like unnoted ones
+		int id = itemManager.canonicalize(itemId);
+		HerbData herb = HerbData.forItem(id);
+		if (herb == null)
+		{
+			return;
+		}
 
-        int qty = counts.get(herb);
-        HerbData.HerbInfo info = herbInfo.get(herb);
-
-        double xp = qty * info.xp;
-
-        ImageIcon icon = new ImageIcon(
-                itemManager.getImage(info.itemId)
-        );
-
-        ImageIcon herbIcon = new ImageIcon(itemManager.getImage(info.itemId));
-ImageIcon potionIcon = new ImageIcon(itemManager.getImage(info.potionItemId));
-
-panel.addRow(herbIcon, info.herb, potionIcon, xp);
-
-        total += xp;
-
-    }
-
-    panel.setTotalXp(total);
-
-}
-
-private void process(
-        int id,
-        int qty,
-        Map<String,Integer> counts,
-        Map<String,HerbData.HerbInfo> herbInfo
-)
-{
-
-    HerbData.HerbInfo info = HerbData.DATA.get(id);
-
-    if(info == null)
-    {
-        return;
-    }
-
-    counts.put(
-            info.herb,
-            counts.getOrDefault(info.herb,0) + qty
-    );
-
-    herbInfo.put(info.herb, info);
-
-}
-
-@Override
-protected void shutDown()
-{
-    clientToolbar.removeNavigation(navButton);
-}
-
-
+		int[] c = counts.computeIfAbsent(herb, h -> new int[2]);
+		c[id == herb.grimyId ? 0 : 1] += quantity;
+	}
 }
