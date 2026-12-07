@@ -1,4 +1,4 @@
-package com.example;
+package com.uimherbxp;
 
 import com.google.inject.Provides;
 import net.runelite.api.Client;
@@ -73,7 +73,7 @@ public class UimHerbXpPlugin extends Plugin
 		panel = new HerbPanel(itemManager);
 		panel.getRefreshButton().addActionListener(e -> clientThread.invoke(this::scan));
 
-		BufferedImage icon = ImageUtil.loadImageResource(getClass(), "/com/example/icon.png");
+		BufferedImage icon = ImageUtil.loadImageResource(getClass(), "/com/uimherbxp/icon.png");
 		navButton = NavigationButton.builder()
 			.tooltip("UIM Herb XP")
 			.icon(icon)

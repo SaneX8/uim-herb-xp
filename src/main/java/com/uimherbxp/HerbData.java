@@ -1,4 +1,4 @@
-package com.example;
+package com.uimherbxp;
 
 import net.runelite.api.ItemID;
 
