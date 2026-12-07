@@ -1,7 +1,6 @@
 package com.uimherbxp;
 
 import net.runelite.api.Experience;
-import net.runelite.client.game.ItemManager;
 import net.runelite.client.ui.ColorScheme;
 import net.runelite.client.ui.FontManager;
 import net.runelite.client.ui.PluginPanel;
@@ -12,6 +11,7 @@ import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
 import javax.swing.JButton;
+import javax.swing.JComboBox;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JProgressBar;
@@ -25,6 +25,7 @@ import java.awt.GridLayout;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.util.List;
+import java.util.function.BiConsumer;
 
 public class HerbPanel extends PluginPanel
 {
@@ -38,23 +39,36 @@ public class HerbPanel extends PluginPanel
 		final HerbData herb;
 		final int grimy;
 		final int clean;
+		final int seeds;
+		/** Herbs the seeds are expected to grow; 0 when seeds are not counted. */
+		final double seedHerbs;
+		final Potion potion;
 		final double xp;
 
-		Entry(HerbData herb, int grimy, int clean, double xp)
+		Entry(HerbData herb, int grimy, int clean, int seeds, double seedHerbs, Potion potion, double xp)
 		{
 			this.herb = herb;
 			this.grimy = grimy;
 			this.clean = clean;
+			this.seeds = seeds;
+			this.seedHerbs = seedHerbs;
+			this.potion = potion;
 			this.xp = xp;
 		}
 
-		int total()
+		int herbs()
 		{
 			return grimy + clean;
 		}
 	}
 
-	private final ItemManager itemManager;
+	/** Loads an item icon; a quantity above 1 is drawn on the icon. */
+	interface IconLoader
+	{
+		AsyncBufferedImage load(int itemId, int quantity);
+	}
+
+	private final IconLoader icons;
 
 	private final JButton refreshButton = new JButton("Refresh");
 	private final JLabel totalXpLabel = new JLabel("0");
@@ -62,11 +76,13 @@ public class HerbPanel extends PluginPanel
 	private final JLabel countsLabel = new JLabel(" ");
 	private final JProgressBar levelBar = new JProgressBar(0, 100);
 	private final JPanel listPanel = new JPanel();
+	private final BiConsumer<HerbData, Potion> onPotionChosen;
 
-	HerbPanel(ItemManager itemManager)
+	HerbPanel(IconLoader icons, BiConsumer<HerbData, Potion> onPotionChosen)
 	{
 		super(true);
-		this.itemManager = itemManager;
+		this.icons = icons;
+		this.onPotionChosen = onPotionChosen;
 
 		setBorder(new EmptyBorder(10, 10, 10, 10));
 		setBackground(ColorScheme.DARK_GRAY_COLOR);
@@ -173,23 +189,38 @@ public class HerbPanel extends PluginPanel
 	{
 		double total = 0;
 		int herbs = 0;
-		int grimy = 0;
+		int seeds = 0;
+		double seedHerbs = 0;
 		for (Entry e : entries)
 		{
 			total += e.xp;
-			herbs += e.total();
-			grimy += e.grimy;
+			herbs += e.herbs();
+			seeds += e.seeds;
+			seedHerbs += e.seedHerbs;
 		}
 
 		totalXpLabel.setText(formatXp(total) + " xp");
-		countsLabel.setText(herbs + " herbs" + (grimy > 0 ? " · " + grimy + " grimy" : "")
-			+ (includeCleaning ? "" : " · cleaning excluded"));
+
+		StringBuilder counts = new StringBuilder().append(herbs).append(" herbs");
+		if (seeds > 0)
+		{
+			counts.append(" · ").append(seeds).append(" seeds");
+			if (seedHerbs > 0)
+			{
+				counts.append(" (~").append(Math.round(seedHerbs)).append(" herbs)");
+			}
+		}
+		if (!includeCleaning)
+		{
+			counts.append(" · no cleaning XP");
+		}
+		countsLabel.setText(counts.toString());
 		updateLevel(currentXp, total);
 
 		listPanel.removeAll();
 		if (entries.isEmpty())
 		{
-			showEmpty("No herbs found. Open your looting bag once so it can be included.");
+			showEmpty("No herbs or seeds found. Open your looting bag once so it can be included.");
 		}
 		else
 		{
@@ -237,55 +268,124 @@ public class HerbPanel extends PluginPanel
 
 	private JPanel buildRow(Entry e, boolean includeCleaning)
 	{
-		JPanel row = new JPanel(new BorderLayout(8, 0));
+		JPanel row = new JPanel(new BorderLayout(0, 6));
 		row.setBackground(ColorScheme.DARKER_GRAY_COLOR);
 		row.setBorder(new EmptyBorder(6, 6, 6, 8));
 
-		JLabel herbIcon = iconLabel(e.grimy > 0 && e.clean == 0 ? e.herb.grimyId : e.herb.cleanId, e.total());
+		int iconId;
+		int iconQty;
+		if (e.herbs() > 0)
+		{
+			iconId = e.grimy > 0 && e.clean == 0 ? e.herb.grimyId : e.herb.cleanId;
+			iconQty = e.herbs();
+		}
+		else
+		{
+			iconId = e.herb.seedId;
+			iconQty = e.seeds;
+		}
+		JLabel herbIcon = iconLabel(iconId, iconQty);
 
 		JLabel name = new JLabel(e.herb.herbName);
 		name.setFont(FontManager.getRunescapeSmallFont());
 		name.setForeground(Color.WHITE);
 
-		JLabel potion = new JLabel("→ " + e.herb.potionName);
-		potion.setFont(FontManager.getRunescapeSmallFont());
-		potion.setForeground(MUTED);
+		String sub;
+		if (e.seeds == 0)
+		{
+			sub = e.herbs() + " herbs";
+		}
+		else if (e.herbs() == 0)
+		{
+			sub = e.seeds + " seeds";
+		}
+		else
+		{
+			sub = e.herbs() + " + " + e.seeds + " seeds";
+		}
+		JLabel counts = new JLabel(sub);
+		counts.setFont(FontManager.getRunescapeSmallFont());
+		counts.setForeground(MUTED);
 
 		JPanel text = new JPanel(new GridLayout(2, 1));
 		text.setOpaque(false);
 		text.add(name);
-		text.add(potion);
+		text.add(counts);
 
 		JLabel xp = new JLabel("+" + formatXp(e.xp));
 		xp.setFont(FontManager.getRunescapeSmallFont());
 		xp.setForeground(XP_GREEN);
 		xp.setHorizontalAlignment(SwingConstants.RIGHT);
 
-		JLabel potionIcon = iconLabel(e.herb.potionId, 0);
+		JLabel potionIcon = iconLabel(e.potion.itemId, 0);
 
 		JPanel right = new JPanel(new BorderLayout(4, 0));
 		right.setOpaque(false);
 		right.add(xp, BorderLayout.CENTER);
 		right.add(potionIcon, BorderLayout.EAST);
 
-		row.add(herbIcon, BorderLayout.WEST);
-		row.add(text, BorderLayout.CENTER);
-		row.add(right, BorderLayout.EAST);
+		JPanel top = new JPanel(new BorderLayout(8, 0));
+		top.setOpaque(false);
+		top.add(herbIcon, BorderLayout.WEST);
+		top.add(text, BorderLayout.CENTER);
+		top.add(right, BorderLayout.EAST);
 
-		StringBuilder tip = new StringBuilder("<html>")
-			.append(e.total()).append("x ").append(e.herb.herbName);
-		if (e.grimy > 0)
+		JComboBox<Potion> picker = new JComboBox<>(e.herb.potions.toArray(new Potion[0]));
+		picker.setSelectedItem(e.potion);
+		picker.setFont(FontManager.getRunescapeSmallFont());
+		picker.setForeground(Color.WHITE);
+		picker.setBackground(ColorScheme.DARK_GRAY_COLOR);
+		picker.setFocusable(false);
+		picker.setToolTipText("What to make from " + e.herb.herbName);
+		picker.addActionListener(ev ->
 		{
-			tip.append(" (").append(e.grimy).append(" grimy)");
+			Potion chosen = (Potion) picker.getSelectedItem();
+			if (chosen != null && chosen != e.potion)
+			{
+				onPotionChosen.accept(e.herb, chosen);
+			}
+		});
+
+		row.add(top, BorderLayout.CENTER);
+		row.add(picker, BorderLayout.SOUTH);
+
+		StringBuilder tip = new StringBuilder("<html>");
+		if (e.herbs() > 0)
+		{
+			tip.append(e.herbs()).append("x ").append(e.herb.herbName);
+			if (e.grimy > 0)
+			{
+				tip.append(" (").append(e.grimy).append(" grimy)");
+			}
+			tip.append("<br>");
 		}
-		tip.append("<br>").append(formatXp(e.herb.potionXp)).append(" xp per ").append(e.herb.potionName);
-		if (includeCleaning && e.grimy > 0)
+		if (e.seeds > 0)
+		{
+			tip.append(e.seeds).append(" seeds");
+			if (e.seedHerbs > 0)
+			{
+				tip.append(" ≈ ").append(QuantityFormatter.formatNumber(e.seedHerbs)).append(" grimy herbs");
+			}
+			else
+			{
+				tip.append(" (not counted)");
+			}
+			tip.append("<br>");
+		}
+		if (e.potion.xp > 0)
+		{
+			tip.append(formatXp(e.potion.xp)).append(" xp per ").append(e.potion.name);
+		}
+		else
+		{
+			tip.append("Cleaning only, no potion XP");
+		}
+		if (includeCleaning && (e.grimy > 0 || e.seedHerbs > 0))
 		{
 			tip.append("<br>+").append(formatXp(e.herb.cleanXp)).append(" xp per herb cleaned");
 		}
-		row.setToolTipText(tip.append("</html>").toString());
+		top.setToolTipText(tip.append("</html>").toString());
 
-		addHover(row, ColorScheme.DARKER_GRAY_COLOR, ColorScheme.DARKER_GRAY_HOVER_COLOR);
 		return row;
 	}
 
@@ -294,10 +394,7 @@ public class HerbPanel extends PluginPanel
 		JLabel label = new JLabel();
 		label.setPreferredSize(ICON_SIZE);
 		label.setHorizontalAlignment(SwingConstants.CENTER);
-		AsyncBufferedImage image = quantity > 1
-			? itemManager.getImage(itemId, quantity, true)
-			: itemManager.getImage(itemId);
-		image.addTo(label);
+		icons.load(itemId, quantity).addTo(label);
 		return label;
 	}
 

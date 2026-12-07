@@ -41,6 +41,11 @@ public class UimHerbXpPlugin extends Plugin
 {
 	/** Child of the looting bag interface that holds its items; used when the container is not loaded yet. */
 	private static final int LOOTING_BAG_ITEMS_CHILD = 5;
+
+	/** Indexes into the per-herb count arrays. */
+	private static final int GRIMY = 0;
+	private static final int CLEAN = 1;
+	private static final int SEED = 2;
 	private static final int LOOTING_BAG_ID = net.runelite.api.gameval.InventoryID.LOOTING_BAG;
 
 	@Inject
@@ -58,6 +63,9 @@ public class UimHerbXpPlugin extends Plugin
 	@Inject
 	private UimHerbXpConfig config;
 
+	@Inject
+	private ConfigManager configManager;
+
 	private HerbPanel panel;
 	private NavigationButton navButton;
 
@@ -70,7 +78,11 @@ public class UimHerbXpPlugin extends Plugin
 	@Override
 	protected void startUp()
 	{
-		panel = new HerbPanel(itemManager);
+		panel = new HerbPanel(
+			(itemId, quantity) -> quantity > 1
+				? itemManager.getImage(itemId, quantity, true)
+				: itemManager.getImage(itemId),
+			this::choosePotion);
 		panel.getRefreshButton().addActionListener(e -> clientThread.invoke(this::scan));
 
 		BufferedImage icon = ImageUtil.loadImageResource(getClass(), "/com/uimherbxp/icon.png");
@@ -124,7 +136,7 @@ public class UimHerbXpPlugin extends Plugin
 	@Subscribe
 	public void onConfigChanged(ConfigChanged event)
 	{
-		if ("uimherbxp".equals(event.getGroup()))
+		if (UimHerbXpConfig.GROUP.equals(event.getGroup()))
 		{
 			clientThread.invoke(this::scan);
 		}
@@ -170,20 +182,30 @@ public class UimHerbXpPlugin extends Plugin
 		}
 
 		boolean includeCleaning = config.includeCleaningXp();
+		boolean includeSeeds = config.includeSeeds();
+		double herbsPerSeed = Math.max(0, config.herbsPerSeed());
+
 		List<HerbPanel.Entry> entries = new ArrayList<>();
 		for (Map.Entry<HerbData, int[]> e : counts.entrySet())
 		{
 			HerbData herb = e.getKey();
-			int grimy = e.getValue()[0];
-			int clean = e.getValue()[1];
-			double xp = (grimy + clean) * herb.potionXp;
+			int grimy = e.getValue()[GRIMY];
+			int clean = e.getValue()[CLEAN];
+			int seeds = e.getValue()[SEED];
+			Potion potion = herb.potion(configManager.getConfiguration(UimHerbXpConfig.GROUP,
+				UimHerbXpConfig.POTION_KEY_PREFIX + herb.name()));
+
+			// Grown herbs come out grimy
+			double seedHerbs = includeSeeds ? seeds * herbsPerSeed : 0;
+			double xp = (grimy + clean + seedHerbs) * potion.xp;
 			if (includeCleaning)
 			{
-				xp += grimy * herb.cleanXp;
+				xp += (grimy + seedHerbs) * herb.cleanXp;
 			}
-			entries.add(new HerbPanel.Entry(herb, grimy, clean, xp));
+			entries.add(new HerbPanel.Entry(herb, grimy, clean, seeds, seedHerbs, potion, xp));
 		}
-		entries.sort(Comparator.comparingDouble((HerbPanel.Entry e) -> e.xp).reversed());
+		entries.sort(Comparator.comparingDouble((HerbPanel.Entry e) -> e.xp).reversed()
+			.thenComparing(e -> e.herb));
 
 		int currentXp = client.getGameState() == GameState.LOGGED_IN
 			? client.getSkillExperience(Skill.HERBLORE)
@@ -200,7 +222,7 @@ public class UimHerbXpPlugin extends Plugin
 			return;
 		}
 
-		// Treat noted herbs like unnoted ones
+		// Treat noted herbs and seeds like unnoted ones
 		int id = itemManager.canonicalize(itemId);
 		HerbData herb = HerbData.forItem(id);
 		if (herb == null)
@@ -208,7 +230,14 @@ public class UimHerbXpPlugin extends Plugin
 			return;
 		}
 
-		int[] c = counts.computeIfAbsent(herb, h -> new int[2]);
-		c[id == herb.grimyId ? 0 : 1] += quantity;
+		int[] c = counts.computeIfAbsent(herb, h -> new int[3]);
+		c[id == herb.grimyId ? GRIMY : id == herb.seedId ? SEED : CLEAN] += quantity;
+	}
+
+	/** Remembers the potion picked in the panel; the config change triggers a rescan. */
+	private void choosePotion(HerbData herb, Potion potion)
+	{
+		configManager.setConfiguration(UimHerbXpConfig.GROUP,
+			UimHerbXpConfig.POTION_KEY_PREFIX + herb.name(), potion.name);
 	}
 }

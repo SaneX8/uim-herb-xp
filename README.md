@@ -7,7 +7,9 @@ The plugin scans herbs in your inventory and looting bag and calculates the tota
 ## Features
 
 - Counts herbs (grimy, clean and noted) in your inventory and looting bag
-- Covers every herb from Guam leaf to Torstol, with the potion each one usually makes
+- Covers every herb from Guam leaf to Torstol
+- Pick what to make from each herb (for example Prayer or Defence potion from Ranarr, or clean only); the XP and level progress follow your choice
+- Counts herb seeds as the herbs they should grow, using an average yield you can set (default 8 herbs per seed)
 - Optional cleaning XP for grimy herbs
 - Shows your Herblore level now and after making everything, with progress to the next level
 - Updates by itself when your inventory or looting bag changes (can be turned off)
