@@ -311,10 +311,11 @@ public class HerbPanel extends PluginPanel
 		counts.setFont(FontManager.getRunescapeSmallFont());
 		counts.setForeground(MUTED);
 
-		JPanel text = new JPanel(new GridLayout(2, 1));
+		JPanel text = new JPanel(new GridLayout(3, 1));
 		text.setOpaque(false);
 		text.add(name);
 		text.add(counts);
+		text.add(makesLabel(e));
 
 		boolean ignored = e.potion.ignored();
 		JLabel xp = new JLabel(ignored ? "not counted" : "+" + formatXp(e.xp));
@@ -401,6 +402,25 @@ public class HerbPanel extends PluginPanel
 		top.setToolTipText(tip.append("</html>").toString());
 
 		return row;
+	}
+
+	/** How many potions (or cleaned herbs) the herb and its seeds turn into, e.g. "= 32 potions". */
+	private static JLabel makesLabel(Entry e)
+	{
+		String text = " ";
+		if (!e.potion.ignored())
+		{
+			long amount = Math.round(e.herbs() + e.seedHerbs);
+			String what = Potion.CLEAN_ONLY.equals(e.potion.name)
+				? (amount == 1 ? " clean herb" : " clean herbs")
+				: (amount == 1 ? " potion" : " potions");
+			text = "= " + (e.seedHerbs > 0 ? "~" : "") + QuantityFormatter.formatNumber(amount) + what;
+		}
+
+		JLabel label = new JLabel(text);
+		label.setFont(FontManager.getRunescapeSmallFont());
+		label.setForeground(ColorScheme.LIGHT_GRAY_COLOR);
+		return label;
 	}
 
 	private JLabel iconLabel(int itemId, int quantity)

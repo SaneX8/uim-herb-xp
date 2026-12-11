@@ -29,6 +29,8 @@ import java.awt.image.BufferedImage;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.EnumMap;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -49,6 +51,10 @@ public class UimHerbXpPlugin extends Plugin
 	private static final int LOOTING_BAG_ID = net.runelite.api.gameval.InventoryID.LOOTING_BAG;
 	/** The seed box's contents reach the client once it has been opened or checked. */
 	private static final int SEED_BOX_ID = net.runelite.api.gameval.InventoryID.SEED_BOX;
+	/** Containers the game only sends now and then, so their last known contents are kept. */
+	private static final int[] REMEMBERED_CONTAINERS = {LOOTING_BAG_ID, SEED_BOX_ID};
+	/** Per-account config key prefix for the remembered contents, as "itemId:quantity,...". */
+	private static final String STORED_KEY_PREFIX = "stored_";
 
 	@Inject
 	private Client client;
@@ -70,6 +76,13 @@ public class UimHerbXpPlugin extends Plugin
 
 	private HerbPanel panel;
 	private NavigationButton navButton;
+
+	/**
+	 * Last known herbs and seeds in the looting bag and seed box, by container id.
+	 * The client can drop these containers (opening a shop, for example), so the
+	 * plugin keeps its own copy, saved per account.
+	 */
+	private final Map<Integer, Map<Integer, Integer>> remembered = new HashMap<>();
 
 	@Provides
 	UimHerbXpConfig provideConfig(ConfigManager configManager)
@@ -96,7 +109,14 @@ public class UimHerbXpPlugin extends Plugin
 			.build();
 		clientToolbar.addNavigation(navButton);
 
-		clientThread.invokeLater(this::scan);
+		clientThread.invokeLater(() ->
+		{
+			if (client.getGameState() == GameState.LOGGED_IN)
+			{
+				loadRemembered();
+			}
+			scan();
+		});
 	}
 
 	@Override
@@ -105,13 +125,19 @@ public class UimHerbXpPlugin extends Plugin
 		clientToolbar.removeNavigation(navButton);
 		panel = null;
 		navButton = null;
+		remembered.clear();
 	}
 
 	@Subscribe
 	public void onItemContainerChanged(ItemContainerChanged event)
 	{
 		int id = event.getContainerId();
-		if (config.autoRefresh() && (id == InventoryID.INVENTORY.getId() || id == LOOTING_BAG_ID || id == SEED_BOX_ID))
+		boolean remembers = id == LOOTING_BAG_ID || id == SEED_BOX_ID;
+		if (remembers)
+		{
+			remember(id, event.getItemContainer().getItems());
+		}
+		if (config.autoRefresh() && (remembers || id == InventoryID.INVENTORY.getId()))
 		{
 			scan();
 		}
@@ -129,8 +155,19 @@ public class UimHerbXpPlugin extends Plugin
 	@Subscribe
 	public void onGameStateChanged(GameStateChanged event)
 	{
-		if (event.getGameState() == GameState.LOGGED_IN || event.getGameState() == GameState.LOGIN_SCREEN)
+		GameState state = event.getGameState();
+		if (state == GameState.LOGIN_SCREEN)
 		{
+			// Another account may log in next
+			remembered.clear();
+			scan();
+		}
+		else if (state == GameState.LOGGED_IN)
+		{
+			if (remembered.isEmpty())
+			{
+				loadRemembered();
+			}
 			scan();
 		}
 	}
@@ -138,7 +175,9 @@ public class UimHerbXpPlugin extends Plugin
 	@Subscribe
 	public void onConfigChanged(ConfigChanged event)
 	{
-		if (UimHerbXpConfig.GROUP.equals(event.getGroup()))
+		// Saving remembered contents is not a settings change
+		if (UimHerbXpConfig.GROUP.equals(event.getGroup())
+			&& (event.getKey() == null || !event.getKey().startsWith(STORED_KEY_PREFIX)))
 		{
 			clientThread.invoke(this::scan);
 		}
@@ -163,33 +202,35 @@ public class UimHerbXpPlugin extends Plugin
 			}
 		}
 
-		ItemContainer seedBox = client.getItemContainer(SEED_BOX_ID);
-		if (seedBox != null)
+		// The live containers, when the client has them, are the freshest copy
+		for (int containerId : REMEMBERED_CONTAINERS)
 		{
-			for (Item item : seedBox.getItems())
+			ItemContainer live = client.getItemContainer(containerId);
+			if (live != null)
 			{
-				count(item.getId(), item.getQuantity(), counts);
+				remember(containerId, live.getItems());
 			}
 		}
 
-		ItemContainer bag = client.getItemContainer(LOOTING_BAG_ID);
-		if (bag != null)
-		{
-			for (Item item : bag.getItems())
-			{
-				count(item.getId(), item.getQuantity(), counts);
-			}
-		}
-		else
+		// The open looting bag interface also shows its contents
+		if (client.getItemContainer(LOOTING_BAG_ID) == null)
 		{
 			Widget bagWidget = client.getWidget(InterfaceID.LOOTING_BAG, LOOTING_BAG_ITEMS_CHILD);
-			if (bagWidget != null && bagWidget.getDynamicChildren() != null)
+			if (bagWidget != null && !bagWidget.isHidden() && bagWidget.getDynamicChildren() != null)
 			{
-				for (Widget item : bagWidget.getDynamicChildren())
+				Widget[] children = bagWidget.getDynamicChildren();
+				Item[] items = new Item[children.length];
+				for (int i = 0; i < children.length; i++)
 				{
-					count(item.getItemId(), item.getItemQuantity(), counts);
+					items[i] = new Item(children[i].getItemId(), children[i].getItemQuantity());
 				}
+				remember(LOOTING_BAG_ID, items);
 			}
+		}
+
+		for (Map<Integer, Integer> stored : remembered.values())
+		{
+			stored.forEach((itemId, quantity) -> count(itemId, quantity, counts));
 		}
 
 		boolean includeCleaning = config.includeCleaningXp();
@@ -249,6 +290,59 @@ public class UimHerbXpPlugin extends Plugin
 
 		int[] c = counts.computeIfAbsent(herb, h -> new int[3]);
 		c[id == herb.grimyId ? GRIMY : id == herb.seedId ? SEED : CLEAN] += quantity;
+	}
+
+	/** Keeps the herbs and seeds of a looting bag or seed box update, and saves them for this account. */
+	private void remember(int containerId, Item[] items)
+	{
+		Map<Integer, Integer> stored = new LinkedHashMap<>();
+		for (Item item : items)
+		{
+			if (item.getId() > 0 && item.getQuantity() > 0
+				&& HerbData.forItem(itemManager.canonicalize(item.getId())) != null)
+			{
+				stored.merge(item.getId(), item.getQuantity(), Integer::sum);
+			}
+		}
+
+		if (stored.equals(remembered.get(containerId)))
+		{
+			return;
+		}
+		remembered.put(containerId, stored);
+
+		StringBuilder value = new StringBuilder();
+		stored.forEach((id, qty) -> value.append(value.length() > 0 ? "," : "").append(id).append(':').append(qty));
+		configManager.setRSProfileConfiguration(UimHerbXpConfig.GROUP, STORED_KEY_PREFIX + containerId, value.toString());
+	}
+
+	/** Loads the saved looting bag and seed box contents of the account that is logged in. */
+	private void loadRemembered()
+	{
+		remembered.clear();
+		for (int containerId : REMEMBERED_CONTAINERS)
+		{
+			String value = configManager.getRSProfileConfiguration(UimHerbXpConfig.GROUP, STORED_KEY_PREFIX + containerId);
+			if (value == null || value.isEmpty())
+			{
+				continue;
+			}
+
+			Map<Integer, Integer> stored = new LinkedHashMap<>();
+			for (String pair : value.split(","))
+			{
+				String[] parts = pair.split(":");
+				try
+				{
+					stored.put(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]));
+				}
+				catch (NumberFormatException | ArrayIndexOutOfBoundsException ignored)
+				{
+					// Skip a damaged entry
+				}
+			}
+			remembered.put(containerId, stored);
+		}
 	}
 
 	/** Remembers the potion picked in the panel; the config change triggers a rescan. */
